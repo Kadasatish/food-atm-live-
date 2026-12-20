@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f17" />
+  <title>Food ATM Live</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div>
+        <h1>Food ATM Live</h1>
+        <p class="subtitle">ESP32-S3 • asia-southeast1</p>
+      </div>
+      <span id="status" class="badge">Ready</span>
+    </header>
+
+    <section class="stage">
+      <video id="remoteVideo" autoplay playsinline controls></video>
+      <div class="overlay-tag">LIVE FEED</div>
+    </section>
+
+    <section class="controls">
+      <button id="startBtn" class="btn primary">Connect Stream</button>
+      <button id="hangupBtn" class="btn danger">Disconnect</button>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
