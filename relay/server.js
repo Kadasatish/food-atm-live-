@@ -1,12 +1,115 @@
 import http from "http";
 import express from "express";
+import admin from "firebase-admin";
 import { WebSocketServer, WebSocket } from "ws";
 
 const app = express();
+app.use(express.json({ limit: "64kb" }));
+
+// CORS for PWA requests to Render relay
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
+// Initialize Firebase Admin SDK from Render env var
+let messaging = null;
+if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+  try {
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+    if (!admin.apps.length) {
+      admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount),
+      });
+    }
+    messaging = admin.messaging();
+    console.log("Firebase Admin initialized");
+  } catch (err) {
+    console.error("Failed to init Firebase Admin:", err.message);
+  }
+} else {
+  console.warn("FIREBASE_SERVICE_ACCOUNT not set; push alerts disabled");
+}
+
+const fcmTokens = new Set();
+let lastAlertAt = 0;
+const ALERT_COOLDOWN_MS = 15000;
+
+async function sendPirPush(source = "pir") {
+  if (!messaging || fcmTokens.size === 0) return { sent: 0, skipped: true };
+
+  const now = Date.now();
+  if (now - lastAlertAt < ALERT_COOLDOWN_MS) {
+    return { sent: 0, cooldown: true };
+  }
+  lastAlertAt = now;
+
+  const tokens = Array.from(fcmTokens);
+  const response = await messaging.sendEachForMulticast({
+    tokens,
+    notification: {
+      title: "Food ATM Motion Alert",
+      body: "PIR sensor detected movement near Food ATM.",
+    },
+    data: {
+      type: "pir_alert",
+      source,
+      timestamp: String(now),
+    },
+    webpush: {
+      headers: { Urgency: "high" },
+      notification: {
+        icon: "/icon-192.png",
+        requireInteraction: true,
+      },
+    },
+  });
+
+  response.responses.forEach((r, idx) => {
+    if (!r.success) {
+      const code = r.error?.code || "";
+      if (
+        code === "messaging/registration-token-not-registered" ||
+        code === "messaging/invalid-registration-token"
+      ) {
+        fcmTokens.delete(tokens[idx]);
+      }
+    }
+  });
+
+  return {
+    sent: response.successCount,
+    failed: response.failureCount,
+    tokensRemaining: fcmTokens.size,
+  };
+}
+
 let latestFrame = null;
 
 app.get("/health", (req, res) => {
   res.status(200).send("ok");
+});
+
+app.post("/register-token", (req, res) => {
+  const token = req.body?.token;
+  if (!token || typeof token !== "string") {
+    return res.status(400).json({ ok: false, error: "token required" });
+  }
+  fcmTokens.add(token.trim());
+  res.json({ ok: true, count: fcmTokens.size });
+});
+
+app.post("/pir-alert", async (req, res) => {
+  try {
+    const result = await sendPirPush(req.body?.source || "http");
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error("PIR push error:", err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 // Backward-compatible HTTP upload
@@ -76,6 +179,11 @@ wss.on("connection", (ws) => {
           }
         } else if (msg.type === "audio_meta") {
           relayAudio(ws, data.toString(), false);
+        } else if (
+          (msg.type === "pir_alert" || msg.type === "motion") &&
+          clients.get(ws)?.role === "cam"
+        ) {
+          sendPirPush("ws").catch((err) => console.error("WS PIR push error:", err));
         }
       } catch {}
       return;
@@ -107,4 +215,3 @@ wss.on("connection", (ws) => {
 
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`relay running on ${port}`));
-
