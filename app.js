@@ -2,6 +2,17 @@ const RELAY_BASE = "https://food-atm-relay.onrender.com";
 const WS_URL = "wss://food-atm-relay.onrender.com/ws";
 const STREAM_URL = `${RELAY_BASE}/stream.mjpg`;
 
+const FCM_VAPID_KEY = "BJhznAWtCAznQ6HZK0uQzgeyY5t0XuRioi6BgMPH2Nhbfq7mdOSAeZRJv-usaPSz1m3R60ykhnV66HQeABFm0TUM";
+const FCM_CONFIG = {
+  apiKey: "AIzaSyB9qbQ-ZUwL3srfHVtRElXRxD-ArJxayug",
+  authDomain: "food-atm-live.firebaseapp.com",
+  databaseURL: "https://food-atm-live-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "food-atm-live",
+  storageBucket: "food-atm-live.firebasestorage.app",
+  messagingSenderId: "92978135241",
+  appId: "1:92978135241:web:bd68185191e9a6af35cd18"
+};
+
 const streamImg = document.getElementById("remoteVideo");
 const statusEl = document.getElementById("status");
 const startBtn = document.getElementById("startBtn");
@@ -211,8 +222,36 @@ function disconnectStream() {
   setStatus("Disconnected", false);
 }
 
+async function registerPushToken() {
+  if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
+  if (!window.firebase?.messaging) return;
+
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") return;
+
+  if (!firebase.apps.length) {
+    firebase.initializeApp(FCM_CONFIG);
+  }
+
+  const swReg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+  const messaging = firebase.messaging();
+  const token = await messaging.getToken({
+    vapidKey: FCM_VAPID_KEY,
+    serviceWorkerRegistration: swReg
+  });
+
+  if (token) {
+    await fetch(`${RELAY_BASE}/register-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token })
+    }).catch(() => {});
+  }
+}
+
 startBtn?.addEventListener("click", connectStream);
 hangupBtn?.addEventListener("click", disconnectStream);
 micBtn?.addEventListener("click", toggleMic);
 
 connectStream();
+registerPushToken();
