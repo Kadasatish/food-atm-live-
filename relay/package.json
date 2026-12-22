@@ -7,7 +7,9 @@
   },
   "dependencies": {
     "express": "^4.19.2",
+    "firebase-admin": "^13.0.0",
     "ws": "^8.18.0"
   }
 }
+
 
