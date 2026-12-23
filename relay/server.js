@@ -145,23 +145,27 @@ const wss = new WebSocketServer({ server, path: "/ws" });
 
 const clients = new Map(); // ws -> { role: "cam" | "viewer" | "unknown" }
 
-function broadcastFrame(frameBuf) {
+function sendToRole(targetRole, payload, isBinary = true, excludeWs = null) {
   for (const [ws, meta] of clients.entries()) {
-    if (meta.role === "viewer" && ws.readyState === WebSocket.OPEN) {
-      ws.send(frameBuf, { binary: true });
+    if (ws === excludeWs || ws.readyState !== WebSocket.OPEN) continue;
+    if (meta.role === targetRole) {
+      ws.send(payload, { binary: isBinary });
     }
   }
 }
 
+function broadcastFrame(frameBuf) {
+  // Keep 0x01 prefix for viewers (and fallback raw if needed)
+  const tagged = Buffer.concat([Buffer.from([0x01]), Buffer.from(frameBuf)]);
+  sendToRole("viewer", tagged, true);
+}
+
 function relayAudio(senderWs, data, isBinary) {
   const senderRole = clients.get(senderWs)?.role;
-  for (const [ws, meta] of clients.entries()) {
-    if (ws === senderWs || ws.readyState !== WebSocket.OPEN) continue;
-    if (senderRole === "cam" && meta.role === "viewer") {
-      ws.send(data, { binary: isBinary });
-    } else if (senderRole === "viewer" && meta.role === "cam") {
-      ws.send(data, { binary: isBinary });
-    }
+  if (senderRole === "cam") {
+    sendToRole("viewer", data, isBinary, senderWs);
+  } else if (senderRole === "viewer") {
+    sendToRole("cam", data, isBinary, senderWs);
   }
 }
 
@@ -175,7 +179,8 @@ wss.on("connection", (ws) => {
         if (msg.type === "hello" && (msg.role === "cam" || msg.role === "viewer")) {
           clients.set(ws, { role: msg.role });
           if (msg.role === "viewer" && latestFrame) {
-            ws.send(latestFrame, { binary: true });
+            const tagged = Buffer.concat([Buffer.from([0x01]), Buffer.from(latestFrame)]);
+            ws.send(tagged, { binary: true });
           }
         } else if (msg.type === "audio_meta") {
           relayAudio(ws, data.toString(), false);
@@ -190,21 +195,25 @@ wss.on("connection", (ws) => {
     }
 
     const role = clients.get(ws)?.role;
+    const buf = Buffer.from(data);
+    if (buf.length < 2) return;
+
     if (role === "cam") {
-      // Prefix convention: first byte 0x01 = jpeg frame, 0x02 = pcm audio
-      const buf = Buffer.from(data);
-      if (buf.length < 2) return;
       const channel = buf[0];
       const payload = buf.subarray(1);
       if (channel === 0x01) {
         latestFrame = payload;
-        broadcastFrame(payload);
-      } else if (channel === 0x02) {
-        relayAudio(ws, payload, true);
+        // Forward 0x01 + JPEG to viewers
+        sendToRole("viewer", buf, true, ws);
+      } else if (channel === 0x03 || channel === 0x02) {
+        // Forward mic PCM (keep 0x03 tag for viewer)
+        const out = channel === 0x03 ? buf : Buffer.concat([Buffer.from([0x03]), payload]);
+        sendToRole("viewer", out, true, ws);
       }
     } else if (role === "viewer") {
-      // Viewer sends raw PCM audio to ESP32 speaker
-      relayAudio(ws, Buffer.from(data), true);
+      // Ensure 0x02 prefix for ESP32 speaker
+      const out = buf[0] === 0x02 ? buf : Buffer.concat([Buffer.from([0x02]), buf]);
+      sendToRole("cam", out, true, ws);
     }
   });
 
