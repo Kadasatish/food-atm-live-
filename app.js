@@ -223,29 +223,34 @@ function disconnectStream() {
 }
 
 async function registerPushToken() {
-  if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
-  if (!window.firebase?.messaging) return;
+  try {
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
+    if (!window.firebase?.messaging) return;
 
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") return;
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return;
 
-  if (!firebase.apps.length) {
-    firebase.initializeApp(FCM_CONFIG);
-  }
+    if (!firebase.apps.length) {
+      firebase.initializeApp(FCM_CONFIG);
+    }
 
-  const swReg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
-  const messaging = firebase.messaging();
-  const token = await messaging.getToken({
-    vapidKey: FCM_VAPID_KEY,
-    serviceWorkerRegistration: swReg
-  });
+    const swReg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+    const messaging = firebase.messaging();
+    const token = await messaging.getToken({
+      vapidKey: FCM_VAPID_KEY,
+      serviceWorkerRegistration: swReg
+    });
 
-  if (token) {
-    await fetch(`${RELAY_BASE}/register-token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token })
-    }).catch(() => {});
+    if (token) {
+      const res = await fetch(`${RELAY_BASE}/register-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token })
+      });
+      console.log("register-token status:", res.status);
+    }
+  } catch (err) {
+    console.error("registerPushToken error:", err);
   }
 }
 
