@@ -275,11 +275,13 @@ async function registerPushToken() {
 
     console.log("register-token status:", res.status);
     setStatus("Push: Registered", isConnected);
-  } catch (err) {
+    } catch (err) {
     console.error("registerPushToken error:", err);
-    setStatus("Push: Error", isConnected);
+    const msg = err?.code || err?.message || String(err);
+    setStatus(`Push Err: ${msg.slice(0, 32)}`, isConnected);
   }
 }
+  
 
 startBtn?.addEventListener("click", connectStream);
 hangupBtn?.addEventListener("click", disconnectStream);
