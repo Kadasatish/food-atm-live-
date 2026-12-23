@@ -55,7 +55,7 @@ function showFallbackMjpeg() {
   if (!isConnected || fallbackActive) return;
   fallbackActive = true;
   setStatus("Fallback MJPEG...", true);
-  streamImg.src = `${STREAM_URL}?t=${Date.now()}`;
+  streamImg.src = `\( {STREAM_URL}?t= \){Date.now()}`;
 }
 
 function handleFrameBlob(blob) {
@@ -224,33 +224,60 @@ function disconnectStream() {
 
 async function registerPushToken() {
   try {
-    if (!("Notification" in window) || !("serviceWorker" in navigator)) return;
-    if (!window.firebase?.messaging) return;
+    if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+      console.warn("Push not supported");
+      return;
+    }
+    if (!window.firebase?.messaging) {
+      console.warn("Firebase messaging not loaded");
+      return;
+    }
 
     const permission = await Notification.requestPermission();
-    if (permission !== "granted") return;
+    if (permission !== "granted") {
+      console.warn("Notification permission denied");
+      setStatus("Push: Permission denied", isConnected);
+      return;
+    }
 
     if (!firebase.apps.length) {
       firebase.initializeApp(FCM_CONFIG);
     }
 
     const swReg = await navigator.serviceWorker.register("/firebase-messaging-sw.js");
+    await navigator.serviceWorker.ready; // critical: wait until SW is active
+
     const messaging = firebase.messaging();
     const token = await messaging.getToken({
       vapidKey: FCM_VAPID_KEY,
       serviceWorkerRegistration: swReg
     });
 
-    if (token) {
-      const res = await fetch(`${RELAY_BASE}/register-token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token })
-      });
-      console.log("register-token status:", res.status);
+    if (!token) {
+      console.error("getToken returned empty");
+      setStatus("Push: No token", isConnected);
+      return;
     }
+
+    console.log("FCM Token obtained");
+
+    const res = await fetch(`${RELAY_BASE}/register-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token })
+    });
+
+    if (!res.ok) {
+      console.error("register-token failed:", res.status);
+      setStatus(`Push: Register failed (${res.status})`, isConnected);
+      return;
+    }
+
+    console.log("register-token status:", res.status);
+    setStatus("Push: Registered", isConnected);
   } catch (err) {
     console.error("registerPushToken error:", err);
+    setStatus("Push: Error", isConnected);
   }
 }
 
